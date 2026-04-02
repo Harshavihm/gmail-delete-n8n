@@ -1,0 +1,314 @@
+{
+  "name": "workflow email invoice automation",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// Get raw text\nconst rawText = $input.first().json.text || \"\";\n\n// Extract spam decision\nconst spamMatch = rawText.match(/spam:(yes|no)/i);\nconst spamDecision = spamMatch ? spamMatch[1].toLowerCase() : \"\";\n\n// Extract ID (from top OR JSON)\nconst idMatch = rawText.match(/id[:\"]\\s*\"?([a-zA-Z0-9-]+)\"?/i);\nconst messageId = idMatch ? idMatch[1] : \"\";\n\n// Extract JSON block\nlet parsedJson = {};\nconst jsonMatch = rawText.match(/\\{[\\s\\S]*\\}/);\n\nif (jsonMatch) {\n  try {\n    parsedJson = JSON.parse(jsonMatch[0]);\n  } catch (e) {\n    parsedJson = {};\n  }\n}\n\n// Final values (fallback to JSON if needed)\nreturn [\n  {\n    json: {\n      id: messageId || parsedJson.id || \"\",\n      spam: spamDecision,\n      subject: parsedJson.subject || \"\",\n      body: parsedJson.body || \"\",\n      sender: parsedJson.sender || \"\"\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        352
+      ],
+      "id": "66f471e9-a4eb-4ee1-b88d-780379ff298e",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "82362f85-9dc2-44f7-b559-03d280975146",
+              "leftValue": "={{ $json.spam }}",
+              "rightValue": "=no",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        80,
+        352
+      ],
+      "id": "8677a746-7f58-46bb-bd8f-de199ef916d8",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an email classification assistant.\n\nYour task is to analyze the given email details and determine whether it is spam or not.\n\nInput fields:\n- Subject\n- Sender\n- Body\n\nRules for classification:\n- Mark as \"spam:yes\" if the email contains promotional content,  advertisements, marketing messages, or suspicious/unwanted content.\n- Mark as \"spam:no\" if the email is personal, job offers, important, transactional, or clearly relevant communication.\n\nOutput rules (VERY IMPORTANT):\n-return message id, subject, body and sender aswell in n8n format.\n- Return ONLY one of the following exactly:\n  spam:yes\n  spam:no\n- Do NOT include any explanation, extra text, formatting, or punctuation.\n- Do NOT add spaces or new lines.\n\nNow classify the following email:\nid: {{ $json.id }}\nSubject: {{ $json.subject }}\nSender: {{ $json.sender }}\nBody: {{ $json.body }}",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        -352,
+        352
+      ],
+      "id": "a1482187-5c66-492c-8d83-1c51386ac0b6",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "model": "llama-3.1-8b-instant",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        -352,
+        544
+      ],
+      "id": "635e5295-86ee-44cd-b14b-843cd064d694",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "i3HAG19sHyKD9L8z",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "filters": {}
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -784,
+        352
+      ],
+      "id": "280a227e-c886-460b-8e84-2c86c296d5eb",
+      "name": "Gmail Trigger",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "j0eAcQfLqCL8BTY9",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "messageId": "={{ $json[\"id\"] }}"
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        -656,
+        352
+      ],
+      "id": "b0237e35-e678-435c-a760-6fbe7b42b9d5",
+      "name": "Get a message",
+      "webhookId": "0f56c8a8-23e2-46ac-99b2-238aa3c3b4f1",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "j0eAcQfLqCL8BTY9",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get input JSON (first item)\nconst item = $input.first().json;\nconst id = item.id ||\"\";\n// Extract fields\nconst subject = item.Subject || \"\";\nconst sender = item.From || \"\";\n\n// Body extraction (safe fallback)\nlet body = \"\";\n\nif (item.snippet) {\n  body = item.snippet;\n} else if (item.payload && item.payload.body && item.payload.body.data) {\n  // Decode Base64 body if available\n  body = Buffer.from(item.payload.body.data, 'base64').toString('utf-8');\n}\n\n// Return formatted output\nreturn [\n  {\n    json: {\n      subject: subject,\n      sender: sender,\n      body: body,\n      id: id\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -512,
+        352
+      ],
+      "id": "fe8efd47-a8b6-42b5-8eca-ad7ba3c6f997",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "model": "llama-3.1-8b-instant",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        448,
+        320
+      ],
+      "id": "7d2180f8-8a7b-4976-8db5-09b108b30797",
+      "name": "Groq Chat Model1",
+      "credentials": {
+        "groqApi": {
+          "id": "i3HAG19sHyKD9L8z",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=summarize the following email.\nsub: {{ $json.subject }}\nbody:{{ $json.body }}\nsender: {{ $json.sender }}",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        448,
+        160
+      ],
+      "id": "230fc2d3-d702-4697-9011-3f3482ee8d8c",
+      "name": "Basic LLM Chain1"
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "messageId": "={{ $json.id }}"
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        432,
+        480
+      ],
+      "id": "de54b6e5-b2ca-447b-9fdc-ac496a42fcc4",
+      "name": "Delete a message",
+      "webhookId": "26d10d73-69d7-478a-9ec0-b4911dd862fc",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "j0eAcQfLqCL8BTY9",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Delete a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a message": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "fb49868f-433f-4eac-aacf-4ac0beea499a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "43f1994a4e18787cef69a9093bec42f29078de42e40cf122572492aed7c1d1f6"
+  },
+  "id": "Hrg4LmvSscPVpJZB",
+  "tags": []
+}
